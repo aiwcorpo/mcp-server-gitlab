@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import pl.aiwcorpo.mcp.cedar.entities.Caller;
 import pl.aiwcorpo.mcp.cedar.entities.ResolvedResource;
 import pl.aiwcorpo.mcp.cedar.entities.Scopes;
 import pl.aiwcorpo.mcp.gitlab.core.domain.GitLabPaths;
@@ -64,6 +65,25 @@ class GitLabPolicyDecisionsTest {
 
     private static ResolvedResource project(String path) {
         return project(path, List.of(), List.of(), group(parentOf(path)));
+    }
+
+    @Test
+    void anAgentIsDecidedOnlyFromAnAgentClientAndAPolicyCanForbidAgents() {
+        Caller agent = Caller.of("3b0f6c52-8f3e-4f0e-b6a2-5d5a1f0e9c11", "service-account-agent-reports", List.of(READ), "agent-reports")
+                .withPrincipalType("agent");
+        Caller agentFromHumanClient = Caller.of("3b0f6c52-8f3e-4f0e-b6a2-5d5a1f0e9c11", "service-account-agent-reports", List.of(READ), "claude-code")
+                .withPrincipalType("agent");
+        ResolvedResource resource = project("team-a/app");
+        policies.assertDenied(agent, "read", resource);
+
+        policies.allowedAgentClients("agent-reports");
+        policies.assertAllowed(agent, "read", resource);
+        assertThat(policies.decide(agentFromHumanClient, "read", resource).errors()).anyMatch(error -> error.contains("not allowed by the policy data"));
+
+        PolicyDecisions noAgents = policies.override("override-no-agents",
+                "forbid (principal, action == GitLab::Action::\"read\", resource) when { context has principalType && context.principalType == \"agent\" };");
+        assertThat(noAgents.decide(agent, "read", resource).determiningPolicies()).containsExactly("override-no-agents");
+        noAgents.assertAllowed(PolicyDecisions.caller(READ), "read", resource);
     }
 
     @Test
